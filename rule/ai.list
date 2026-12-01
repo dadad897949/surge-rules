@@ -192,6 +192,8 @@ DOMAIN-SUFFIX, grok.com
 DOMAIN-SUFFIX, grok.x.com
 DOMAIN-SUFFIX, grokipedia.com
 DOMAIN-SUFFIX, grokbot.com
+DOMAIN-SUFFIX, grokusercontent.com
+DOMAIN-SUFFIX, spacexsi.com
 # Trae AI
 DOMAIN, trae-api-sg.mchost.guru
 DOMAIN-SUFFIX, trae.ai
