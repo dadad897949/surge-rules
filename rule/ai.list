@@ -175,6 +175,9 @@ DOMAIN-SUFFIX, llama.com
 DOMAIN-SUFFIX, llamameta.net
 DOMAIN-SUFFIX, muse.ai
 DOMAIN-SUFFIX, metaaiusercontent.com
+DOMAIN-SUFFIX, ai.meta.com
+DOMAIN-SUFFIX, aidemos.meta.com
+DOMAIN-SUFFIX, vibes.ai
 # Perplexity AI
 DOMAIN-SUFFIX, pplx.ai
 DOMAIN-SUFFIX, perplexity.ai
@@ -408,3 +411,12 @@ DOMAIN-SUFFIX, cdn.designerapp.osi.office.net  # Microsoft Designer AI
 DOMAIN-SUFFIX, auth0.com  # AI 应用登录（OpenAI/Claude 用）
 DOMAIN-SUFFIX, intercom.io  # AI 应用客服（Claude 用）
 DOMAIN-SUFFIX, intercomcdn.com  # AI 应用客服
+
+# Youdao AI
+DOMAIN, ai.youdao.com
+DOMAIN, openapi.youdao.com
+DOMAIN, qanything.ai
+DOMAIN, qanything.youdao.com
+DOMAIN, tokenplan.youdao.com
+# Youdao AI / Resources
+DOMAIN, aicloud-fe.ydstatic.com
