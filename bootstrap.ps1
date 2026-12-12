@@ -76,3 +76,13 @@ Write-Host "`n=== 验证 ===" -ForegroundColor Cyan
 pwsh -v; node -v; npm -v; pnpm -v; py -3 --version; uv --version
 java -version; dotnet --version; rustc --version; cargo --version; git --version; rg --version; clang --version
 Write-Host "`n完成。新开终端后所有命令生效。" -ForegroundColor Green
+
+# UTF-8: pwsh 7 profile
+$profileDir = Join-Path $HOME 'Documents\PowerShell'
+New-Item -ItemType Directory -Force $profileDir | Out-Null
+@'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$OutputEncoding = [System.Text.Encoding]::UTF8
+$PSDefaultParameterValues['Out-File:Encoding'] = 'utf8'
+'@ | Set-Content -Encoding UTF8 (Join-Path $profileDir 'Microsoft.PowerShell_profile.ps1')
+Write-Host "UTF-8 profile 已写入" -ForegroundColor Green
