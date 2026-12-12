@@ -55,6 +55,7 @@ $env:Path = [System.Environment]::GetEnvironmentVariable('Path', 'Machine') + ';
 
 # 4. npm 升级 + pnpm
 npm install -g npm@latest
+if (-not (Get-Command corepack -ErrorAction SilentlyContinue)) { npm install -g corepack }
 corepack enable
 corepack prepare pnpm@latest --activate
 
