@@ -1,6 +1,6 @@
 # Windows 开机自举：环境全还原机器专用
 # 管理员 PowerShell 运行。代理地址改下面一行，不用代理留空
-$Proxy = ""   # 例: "http://127.0.0.1:7890"
+$Proxy = "http://127.0.0.1:7890"
 
 $ErrorActionPreference = 'Continue'
 
