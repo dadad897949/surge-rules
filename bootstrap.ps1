@@ -3,6 +3,8 @@
 $Proxy = "http://127.0.0.1:7890"
 
 $ErrorActionPreference = 'Continue'
+# 代理先设: winget 和各安装器下载都要走它
+if ($Proxy) { $env:HTTP_PROXY = $Proxy; $env:HTTPS_PROXY = $Proxy }
 
 # 0. winget 自举（系统没带或被还原掉时先装它）
 if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
