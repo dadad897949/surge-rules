@@ -3,13 +3,25 @@
 $ErrorActionPreference = 'Continue'
 $Here = if ($MyInvocation.MyCommand.Path) { Split-Path -Parent $MyInvocation.MyCommand.Path } else { (Get-Location).Path }
 $Proxy = "http://127.0.0.1:7890"
+if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    Write-Host "请用管理员 PowerShell 运行" -ForegroundColor Red; return
+}
+$need = @('vc_redist.x64.exe','vc_redist.x86.exe','vs_BuildTools.exe','node-v26.15.0-x64.msi','python-3.13.17-amd64.exe','temurin-jdk21-x64.msi','dotnet-sdk-10.0-win-x64.exe','rustup-init.exe','LLVM-23.1.7-win64.msi','PowerShell-7.6.11-win-x64.msi','Git-2.56.1.2-64-bit.exe','7z2606-x64.exe','uv-x86_64-pc-windows-msvc.zip','ripgrep-16.0.0-x86_64-pc-windows-msvc.zip')
+$missing = $need | Where-Object { -not (Test-Path (Join-Path $Here $_)) }
+if ($missing) { Write-Host "当前目录缺安装包: $($missing -join ', ')" -ForegroundColor Red; Write-Host "请在 zip 解压目录里运行" -ForegroundColor Red; return }
+# 代理先设: Build Tools 工作负载和 Rust 工具链下载都要走它
+[System.Environment]::SetEnvironmentVariable('HTTP_PROXY',  $Proxy, 'User')
+[System.Environment]::SetEnvironmentVariable('HTTPS_PROXY', $Proxy, 'User')
+$env:HTTP_PROXY = $Proxy; $env:HTTPS_PROXY = $Proxy
 function Run($File, $ArgsList) {
     Write-Host "安装 $File ..." -ForegroundColor Cyan
-    Start-Process -FilePath (Join-Path $Here $File) -ArgumentList $ArgsList -Wait -NoNewWindow
+    $p = Start-Process -FilePath (Join-Path $Here $File) -ArgumentList $ArgsList -Wait -NoNewWindow -PassThru
+    if ($p.ExitCode -notin 0,3010,1641) { Write-Host "警告: $File 退出码 $($p.ExitCode)" -ForegroundColor Yellow }
 }
 function Msi($File) {
     Write-Host "安装 $File ..." -ForegroundColor Cyan
-    Start-Process msiexec.exe -ArgumentList "/i `"$Here\$File`" /qn /norestart" -Wait -NoNewWindow
+    $p = Start-Process msiexec.exe -ArgumentList "/i `"$Here\$File`" /qn /norestart" -Wait -NoNewWindow -PassThru
+    if ($p.ExitCode -notin 0,3010,1641) { Write-Host "警告: $File 退出码 $($p.ExitCode)" -ForegroundColor Yellow }
 }
 function Refresh-Path {
     $env:Path = [System.Environment]::GetEnvironmentVariable('Path','Machine') + ';' +
@@ -52,21 +64,22 @@ Expand-Archive (Join-Path $Here 'ripgrep-16.0.0-x86_64-pc-windows-msvc.zip') 'C:
 $rg = Get-ChildItem 'C:\tools' -Directory -Filter 'ripgrep-*' | Select-Object -First 1
 if ($rg) { Copy-Item (Join-Path $rg.FullName 'rg.exe') 'C:\tools\rg.exe' -Force }
 $machinePath = [System.Environment]::GetEnvironmentVariable('Path','Machine')
-foreach ($p in @('C:\tools','C:\Program Files\LLVM\bin')) {
+$jdk = Get-ChildItem 'C:\Program Files\Eclipse Adoptium' -Directory -Filter 'jdk-21*' -ErrorAction SilentlyContinue | Select-Object -First 1
+if ($jdk) {
+    [System.Environment]::SetEnvironmentVariable('JAVA_HOME', $jdk.FullName, 'Machine')
+    $env:JAVA_HOME = $jdk.FullName
+}
+foreach ($p in @('C:\tools','C:\Program Files\LLVM\bin', $(if ($jdk) { Join-Path $jdk.FullName 'bin' }))) {
+    if (-not $p) { continue }
     if ($machinePath -notlike "*$p*") { $machinePath = "$machinePath;$p" }
 }
 [System.Environment]::SetEnvironmentVariable('Path', $machinePath, 'Machine')
 Refresh-Path
 
-# 6. 代理
-[System.Environment]::SetEnvironmentVariable('HTTP_PROXY',  $Proxy, 'User')
-[System.Environment]::SetEnvironmentVariable('HTTPS_PROXY', $Proxy, 'User')
-$env:HTTP_PROXY = $Proxy; $env:HTTPS_PROXY = $Proxy
-
 # 7. 联网收尾：npm 升级、pnpm、Rust 工具链
-npm install -g npm@latest
 npm config set proxy $Proxy
 npm config set https-proxy $Proxy
+npm install -g npm@latest
 git config --global http.proxy $Proxy
 git config --global https.proxy $Proxy
 corepack enable
@@ -78,7 +91,7 @@ Refresh-Path
 Write-Host "`n=== 验证 ===" -ForegroundColor Cyan
 winget --version; pwsh -v; node -v; npm -v; pnpm -v; py -3 --version; uv --version
 java -version; dotnet --version; rustc --version; cargo --version; git --version; rg --version
-clang --version; lld --version; llvm-objdump --version
+clang --version; lld-link --version; llvm-objdump --version
 Write-Host "`n完成。新开终端后所有命令生效。" -ForegroundColor Green
 
 # UTF-8: pwsh 7 profile
