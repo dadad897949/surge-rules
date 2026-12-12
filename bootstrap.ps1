@@ -44,6 +44,7 @@ Install-Winget 'Microsoft.PowerShell' 'PowerShell 7'
 Install-Winget 'Git.Git' 'Git'
 Install-Winget '7zip.7zip' '7-Zip'
 Install-Winget 'BurntSushi.ripgrep.MSVC' 'ripgrep'
+Install-Winget 'LLVM.LLVM' 'LLVM/Clang'
 
 # 刷新 PATH
 $env:Path = [System.Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' +
@@ -73,5 +74,5 @@ if ($Proxy) {
 
 Write-Host "`n=== 验证 ===" -ForegroundColor Cyan
 pwsh -v; node -v; npm -v; pnpm -v; py -3 --version; uv --version
-java -version; dotnet --version; rustc --version; cargo --version; git --version; rg --version
+java -version; dotnet --version; rustc --version; cargo --version; git --version; rg --version; clang --version
 Write-Host "`n完成。新开终端后所有命令生效。" -ForegroundColor Green
