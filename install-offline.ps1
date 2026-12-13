@@ -27,6 +27,9 @@ param(
     [switch]$SkipRea
 )
 
+if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    Write-Host '[FAIL] 请用管理员 PowerShell 运行' -ForegroundColor Red; exit 1
+}
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
@@ -298,7 +301,7 @@ $endMarker
 
 #region 1. 前置校验
 
-$requiredFiles = $Installers | Where-Object { -not ($SkipOnline -and $_.Online) } | ForEach-Object { $_.File }
+$requiredFiles = $Installers | Where-Object { -not $_.Online } | ForEach-Object { $_.File }
 $missing = @($requiredFiles | Where-Object { -not (Test-Path (Join-Path $ScriptDir $_)) })
 if ($missing.Count -gt 0) {
     Write-Fail "当前目录缺少必选安装包: $($missing -join ', ')"
@@ -317,6 +320,8 @@ if (-not $NoProxy -and -not $SkipOnline -and $Proxy) {
         [System.Environment]::SetEnvironmentVariable('HTTPS_PROXY', $Proxy, 'User')
         $env:HTTP_PROXY  = $Proxy
         $env:HTTPS_PROXY = $Proxy
+        $env:http_proxy  = $Proxy
+        $env:https_proxy = $Proxy
 
         # 国外官方源，经代理下载
         $env:RUSTUP_DIST_SERVER    = 'https://static.rust-lang.org'
@@ -340,6 +345,7 @@ if (-not $NoProxy -and -not $SkipOnline -and $Proxy) {
             $inetKey.SetValue('ProxyServer', $proxyHostPort, [Microsoft.Win32.RegistryValueKind]::String)
             $inetKey.SetValue('ProxyOverride', 'localhost;127.0.0.1;<local>', [Microsoft.Win32.RegistryValueKind]::String)
             & netsh winhttp set proxy "proxy-server=$proxyHostPort" 'bypass-list=<local>;localhost;127.0.0.1' | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "netsh winhttp set proxy 退出码 $LASTEXITCODE" }
             Write-Ok "系统代理 (WinINET/WinHTTP) 已指向 $proxyHostPort（含本地绕过）"
         } catch {
             Record-Failure '系统代理设置' $_.Exception.Message
@@ -377,7 +383,11 @@ if (-not $NoProxy -and -not $SkipOnline -and $Proxy) {
 
 #region 3. 可选：补装 winget 离线包（自动识别 x64 WindowsAppRuntime 依赖）
 
-if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
+$wingetOk = $false
+if (Get-Command winget -ErrorAction SilentlyContinue) {
+    try { & winget --version | Out-Null; $wingetOk = ($LASTEXITCODE -eq 0) } catch { $wingetOk = $false }
+}
+if (-not $wingetOk) {
     $missingWinget = @($WingetPackages | Where-Object { -not (Test-Path (Join-Path $ScriptDir $_)) })
     if ($missingWinget.Count -gt 0) {
         Write-Warn "系统缺少 winget，且目录缺少离线包 ($($missingWinget -join ', '))，已跳过 winget 安装"
@@ -414,6 +424,7 @@ foreach ($item in $Installers) {
     }
 
     $fullPath = Join-Path $ScriptDir $item.File
+    if (-not (Test-Path $fullPath)) { Write-Warn "跳过缺失组件: $($item.Name)"; continue }
     switch ($item.Type) {
         'Exe' { Invoke-InstallerProcess -Name $item.Name -FilePath $fullPath -ArgumentList $item.Args }
         'Msi' {
@@ -526,8 +537,8 @@ if (-not $SkipOnline) {
             Invoke-External '清除 npm proxy' { npm config delete proxy; npm config delete https-proxy; $global:LASTEXITCODE = 0 }
         }
         if ($script:ActiveProxy) {
-            Invoke-External '配置 npm proxy'       { npm config set proxy $script:ActiveProxy }
-            Invoke-External '配置 npm https-proxy' { npm config set https-proxy $script:ActiveProxy }
+            $px = $script:ActiveProxy; Invoke-External '配置 npm proxy'       { npm config set proxy $px }.GetNewClosure()
+            Invoke-External '配置 npm https-proxy' { npm config set https-proxy $px }.GetNewClosure()
         }
 
         # Node.js 26 已自带最新配套 npm，不再原地 --prefix 覆盖安装以避免 Windows EPERM 文件锁损坏
@@ -549,8 +560,8 @@ if (-not $SkipOnline) {
             Invoke-External '清除 git proxy' { git config --global --unset http.proxy; git config --global --unset https.proxy; $global:LASTEXITCODE = 0 }
         }
         if ($script:ActiveProxy) {
-            Invoke-External '配置 git http.proxy'  { git config --global http.proxy $script:ActiveProxy }
-            Invoke-External '配置 git https.proxy' { git config --global https.proxy $script:ActiveProxy }
+            $px = $script:ActiveProxy; Invoke-External '配置 git http.proxy'  { git config --global http.proxy $px }.GetNewClosure()
+            Invoke-External '配置 git https.proxy' { git config --global https.proxy $px }.GetNewClosure()
         }
     } else {
         Record-Failure 'git 配置' '未找到 git 命令'
