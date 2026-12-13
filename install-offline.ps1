@@ -280,8 +280,18 @@ if (-not $NoProxy -and -not $SkipOnline -and $Proxy) {
         $env:HTTPS_PROXY = $Proxy
         Write-Ok "代理可用，已启用: $Proxy"
     } else {
-        Write-Warn "代理 $Proxy 不可达，将跳过代理配置并尝试直连（如需禁用提示请加 -NoProxy）"
+        # 不回退直连: 联网下载一律走代理出国, 直连官方源太慢
+        $script:ActiveProxy = $Proxy
+        [System.Environment]::SetEnvironmentVariable('HTTP_PROXY',  $Proxy, 'User')
+        [System.Environment]::SetEnvironmentVariable('HTTPS_PROXY', $Proxy, 'User')
+        $env:HTTP_PROXY  = $Proxy
+        $env:HTTPS_PROXY = $Proxy
+        Write-Warn "代理 $Proxy 探测不可达, 仍强制走代理 (请确认 FlClash 已开且端口正确)"
     }
+    # 国外官方源, 经代理下载
+    $env:RUSTUP_DIST_SERVER = 'https://static.rust-lang.org'
+    $env:RUSTUP_UPDATE_ROOT = 'https://static.rust-lang.org/rustup'
+    $env:COREPACK_NPM_REGISTRY = 'https://registry.npmjs.org'
 }
 
 #endregion
