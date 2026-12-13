@@ -140,6 +140,12 @@ DOMAIN, appsgenaiserver-pa.clients.google.com
 DOMAIN, appsgenaiserver-pa.clients6.google.com
 DOMAIN, appsgenaiserver-pa.googleapis.com
 DOMAIN-SUFFIX, gemma.ai
+DOMAIN, aicode.clients.google.com
+DOMAIN, aicode.clients6.google.com
+DOMAIN, alkalicore-pa.clients.google.com
+DOMAIN, alkalimakersuite-pa.clients.google.com
+DOMAIN, antigravity.static.usercontent.goog
+DOMAIN, webchannel-alkalimakersuite-pa.clients.google.com
 # Anthropic Claude
 DOMAIN-SUFFIX, anthropic.com
 DOMAIN-SUFFIX, claude.ai
