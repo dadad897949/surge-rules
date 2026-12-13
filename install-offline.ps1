@@ -428,8 +428,8 @@ Sync-SessionPath
 if (-not $SkipOnline) {
     if (Get-Command npm -ErrorAction SilentlyContinue) {
         if ($script:ActiveProxy) {
-            Invoke-External '配置 npm proxy'       { npm config set proxy $script:ActiveProxy }
-            Invoke-External '配置 npm https-proxy' { npm config set https-proxy $script:ActiveProxy }
+            $px = $script:ActiveProxy; Invoke-External '配置 npm proxy'       { npm config set proxy $px }.GetNewClosure()
+            Invoke-External '配置 npm https-proxy' { npm config set https-proxy $px }.GetNewClosure()
         }
         Invoke-External '升级 npm@latest' { npm install -g npm@latest }
 
@@ -454,8 +454,8 @@ if (-not $SkipOnline) {
 
     if (Get-Command git -ErrorAction SilentlyContinue) {
         if ($script:ActiveProxy) {
-            Invoke-External '配置 git http.proxy'  { git config --global http.proxy $script:ActiveProxy }
-            Invoke-External '配置 git https.proxy' { git config --global https.proxy $script:ActiveProxy }
+            $px = $script:ActiveProxy; Invoke-External '配置 git http.proxy'  { git config --global http.proxy $px }.GetNewClosure()
+            Invoke-External '配置 git https.proxy' { git config --global https.proxy $px }.GetNewClosure()
         }
     } else {
         Record-Failure 'git 配置' '未找到 git 命令'
