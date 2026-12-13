@@ -9,13 +9,13 @@
        - jadx-*.zip        -> 解压到 C:\tools\jadx 并加入 PATH（Android APK 分析）
        - wabt-*.zip        -> 提取 wasm-validate / wasm-objdump / wasm2wat 到 C:\tools（WebAssembly 分析）
        - jq*.exe / jq*.zip -> 部署 jq.exe 到 C:\tools（REA 大型 JSON 证据视图投影）
-    3. 联网收尾：升级 npm、安装 corepack + 激活 pnpm、更新 Rust stable、全局安装 ilspycmd。
+    3. 联网收尾：安装 corepack + 激活 pnpm、更新 Rust stable、全局安装 ilspycmd。
 .PARAMETER Proxy
-    HTTP/HTTPS 代理地址，默认 http://127.0.0.1:7890。联网下载强制走代理不回退直连；端口不可达时跳过全部联网步骤并报错（离线部分照常装）。
+    HTTP/HTTPS 代理地址，默认 http://127.0.0.1:7890。联网下载强制走代理不回退直连；端口不可达时不写入死代理，跳过全部联网步骤并报错（离线部分照常装）。
 .PARAMETER NoProxy
-    禁用代理检测与代理配置，全程直连。
+    禁用代理并清除已写入的用户/WinINET/WinHTTP/npm/git 代理配置，全程直连。
 .PARAMETER SkipOnline
-    跳过所有需联网的步骤（VS Build Tools、Rust、npm/pnpm、ilspycmd）。
+    跳过所有需联网的步骤（VS Build Tools、Rust、pnpm、ilspycmd）。
 .PARAMETER SkipRea
     仅安装基础开发环境，跳过 REA 可选扩展配置。
 #>
@@ -47,7 +47,7 @@ $Installers = @(
     @{ Name = '.NET SDK 10';      File = 'dotnet-sdk-10.0-win-x64.exe';                Type = 'Exe'; Args = '/quiet /norestart';                                                                              Online = $false }
     @{ Name = 'Rustup';           File = 'rustup-init.exe';                            Type = 'Exe'; Args = '-y';                                                                                             Online = $true  }
     @{ Name = 'LLVM 23';          File = 'LLVM-23.1.7-win64.msi';                      Type = 'Msi'; Args = '';                                                                                               Online = $false }
-    @{ Name = 'PowerShell 7';     File = 'PowerShell-7.6.11-win-x64.msi';              Type = 'Msi'; Args = 'ADD_PATH=1';                                                                                               Online = $false }
+    @{ Name = 'PowerShell 7';     File = 'PowerShell-7.6.11-win-x64.msi';              Type = 'Msi'; Args = 'ADD_PATH=1';                                                                                     Online = $false }
     @{ Name = 'Git';              File = 'Git-2.56.1.2-64-bit.exe';                    Type = 'Exe'; Args = '/VERYSILENT /NORESTART';                                                                         Online = $false }
     @{ Name = '7-Zip';            File = '7z2606-x64.exe';                             Type = 'Exe'; Args = '/S';                                                                                             Online = $false }
     @{ Name = 'uv';               File = 'uv-x86_64-pc-windows-msvc.zip';              Type = 'Zip'; Binaries = @('uv.exe', 'uvx.exe');                                                                       Online = $false }
@@ -93,33 +93,58 @@ function Test-ProxyReachable([string]$ProxyUrl) {
     }
 }
 
-function Add-MachinePathEntry([string[]]$Entries) {
-    $envKey  = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SYSTEM\CurrentControlSet\Control\Session Manager\Environment', $true)
-    $raw     = $envKey.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
-    $seen    = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-    $current = [System.Collections.Generic.List[string]]::new()
+function Send-EnvironmentChange {
+    try {
+        if (-not ('Win32.NativeMethods' -as [type])) {
+            Add-Type -Namespace 'Win32' -Name 'NativeMethods' -MemberDefinition @'
+[DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Auto)]
+public static extern IntPtr SendMessageTimeout(
+    IntPtr hWnd, uint Msg, UIntPtr wParam, string lParam,
+    uint fuFlags, uint uTimeout, out UIntPtr lpdwResult);
+'@
+        }
+        $result = [UIntPtr]::Zero
+        [void][Win32.NativeMethods]::SendMessageTimeout([IntPtr]0xffff, 0x001A, [UIntPtr]::Zero, 'Environment', 0x0002, 5000, [ref]$result)
+    } catch {
+        Write-Warn "广播环境变量变更失败（新终端可能需要注销/重启生效）: $($_.Exception.Message)"
+    }
+}
 
-    if ($raw) {
-        foreach ($seg in ($raw -split ';')) {
-            $trimmed = $seg.Trim()
-            if ($trimmed -and $seen.Add($trimmed.TrimEnd('\'))) {
-                $current.Add($trimmed)
+function Add-MachinePathEntry([string[]]$Entries) {
+    $envKey = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SYSTEM\CurrentControlSet\Control\Session Manager\Environment', $true)
+    $changed = $false
+    try {
+        $raw     = $envKey.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+        $seen    = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        $current = [System.Collections.Generic.List[string]]::new()
+
+        if ($raw) {
+            foreach ($seg in ($raw -split ';')) {
+                $trimmed = $seg.Trim()
+                if ($trimmed -and $seen.Add($trimmed.TrimEnd('\'))) {
+                    $current.Add($trimmed)
+                }
             }
         }
-    }
 
-    $changed = $false
-    foreach ($entry in $Entries) {
-        if (-not $entry) { continue }
-        $trimmed = $entry.Trim()
-        if ($trimmed -and $seen.Add($trimmed.TrimEnd('\'))) {
-            $current.Add($trimmed)
-            $changed = $true
+        foreach ($entry in $Entries) {
+            if (-not $entry) { continue }
+            $trimmed = $entry.Trim()
+            if ($trimmed -and $seen.Add($trimmed.TrimEnd('\'))) {
+                $current.Add($trimmed)
+                $changed = $true
+            }
         }
+
+        if ($changed) {
+            $envKey.SetValue('Path', ($current -join ';'), [Microsoft.Win32.RegistryValueKind]::ExpandString)
+        }
+    } finally {
+        if ($envKey) { $envKey.Close() }
     }
 
     if ($changed) {
-        $envKey.SetValue('Path', ($current -join ';'), [Microsoft.Win32.RegistryValueKind]::ExpandString)
+        Send-EnvironmentChange
     }
 }
 
@@ -198,9 +223,11 @@ function Install-ZipTool([string]$Name, [string]$ZipPath, [string[]]$Binaries) {
 
 function Install-ZipDirectory([string]$Name, [string]$ZipPath, [string]$TargetDir, [string]$MarkerRelativePath) {
     Write-Info "解压部署 $Name -> $TargetDir ..."
-    $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("dev-install-" + [System.Guid]::NewGuid().ToString('N'))
+    # 在目标同盘创建临时目录，避免 %TEMP% 位于其他盘符时 Move-Item 跨卷失败
+    $parentDir = Split-Path -Parent $TargetDir
+    $tmp = Join-Path $parentDir (".tmp-" + [System.Guid]::NewGuid().ToString('N'))
     try {
-        New-Item -ItemType Directory -Force -Path $ToolsDir, $tmp | Out-Null
+        New-Item -ItemType Directory -Force -Path $parentDir, $tmp | Out-Null
         Expand-Archive -Path $ZipPath -DestinationPath $tmp -Force
 
         # 若压缩包顶层仅含单一目录则自动剥离一层，避免套娃目录
@@ -253,7 +280,7 @@ $endMarker
 
     New-Item -ItemType Directory -Force -Path $profileDir | Out-Null
     $existing = if (Test-Path $profilePath) { Get-Content -Path $profilePath -Raw -Encoding UTF8 } else { '' }
-    if ($existing -match [regex]::Escape($startMarker)) {
+    if ($existing -and ($existing -match [regex]::Escape($startMarker)) -and ($existing -match [regex]::Escape($endMarker))) {
         $pattern = "(?s)" + [regex]::Escape($startMarker) + ".*?" + [regex]::Escape($endMarker)
         $updated = [regex]::Replace($existing, $pattern, $block.Replace('$', '$$'))
     } elseif ($existing) {
@@ -284,61 +311,71 @@ if ($missing.Count -gt 0) {
 #region 2. 代理探测与配置
 
 if (-not $NoProxy -and -not $SkipOnline -and $Proxy) {
-    $script:ProxyReachable = Test-ProxyReachable $Proxy
-    if ($script:ProxyReachable) {
+    if (Test-ProxyReachable $Proxy) {
         $script:ActiveProxy = $Proxy
         [System.Environment]::SetEnvironmentVariable('HTTP_PROXY',  $Proxy, 'User')
         [System.Environment]::SetEnvironmentVariable('HTTPS_PROXY', $Proxy, 'User')
         $env:HTTP_PROXY  = $Proxy
         $env:HTTPS_PROXY = $Proxy
+
+        # 国外官方源，经代理下载
+        $env:RUSTUP_DIST_SERVER    = 'https://static.rust-lang.org'
+        $env:RUSTUP_UPDATE_ROOT    = 'https://static.rust-lang.org/rustup'
+        $env:COREPACK_NPM_REGISTRY = 'https://registry.npmjs.org'
+
+        # corepack >=0.35 需此开关才认 HTTP(S)_PROXY；NO_PROXY 防本地服务被塞进代理
+        $env:NODE_USE_ENV_PROXY = '1'
+        [System.Environment]::SetEnvironmentVariable('NODE_USE_ENV_PROXY', '1', 'User')
+        $env:NO_PROXY = 'localhost,127.0.0.1'
+        [System.Environment]::SetEnvironmentVariable('NO_PROXY', 'localhost,127.0.0.1', 'User')
+
         Write-Ok "代理可用，已启用: $Proxy"
+
+        # VS 安装器走 WinINET/WinHTTP 系统代理，补齐两处并配置本地绕过
+        $proxyHostPort = ([System.Uri]$Proxy).Authority
+        $inetKey = $null
+        try {
+            $inetKey = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Internet Settings', $true)
+            $inetKey.SetValue('ProxyEnable', 1, [Microsoft.Win32.RegistryValueKind]::DWord)
+            $inetKey.SetValue('ProxyServer', $proxyHostPort, [Microsoft.Win32.RegistryValueKind]::String)
+            $inetKey.SetValue('ProxyOverride', 'localhost;127.0.0.1;<local>', [Microsoft.Win32.RegistryValueKind]::String)
+            & netsh winhttp set proxy "proxy-server=$proxyHostPort" 'bypass-list=<local>;localhost;127.0.0.1' | Out-Null
+            Write-Ok "系统代理 (WinINET/WinHTTP) 已指向 $proxyHostPort（含本地绕过）"
+        } catch {
+            Record-Failure '系统代理设置' $_.Exception.Message
+        } finally {
+            if ($inetKey) { $inetKey.Close() }
+        }
     } else {
-        # 不回退直连: 联网下载一律走代理出国, 直连官方源太慢
-        $script:ActiveProxy = $Proxy
-        [System.Environment]::SetEnvironmentVariable('HTTP_PROXY',  $Proxy, 'User')
-        [System.Environment]::SetEnvironmentVariable('HTTPS_PROXY', $Proxy, 'User')
-        $env:HTTP_PROXY  = $Proxy
-        $env:HTTPS_PROXY = $Proxy
-        Write-Warn "代理 $Proxy 探测不可达, 不回退直连 (请确认 FlClash 已开且端口正确)"
-    }
-    # 国外官方源, 经代理下载
-    $env:RUSTUP_DIST_SERVER = 'https://static.rust-lang.org'
-    $env:RUSTUP_UPDATE_ROOT = 'https://static.rust-lang.org/rustup'
-    $env:COREPACK_NPM_REGISTRY = 'https://registry.npmjs.org'
-    # corepack >=0.35 需此开关才认 HTTP(S)_PROXY；NO_PROXY 防本地服务被塞进代理
-    $env:NODE_USE_ENV_PROXY = '1'
-    [System.Environment]::SetEnvironmentVariable('NODE_USE_ENV_PROXY', '1', 'User')
-    $env:NO_PROXY = 'localhost,127.0.0.1'
-    [System.Environment]::SetEnvironmentVariable('NO_PROXY', 'localhost,127.0.0.1', 'User')
-    # VS 安装器不吃环境变量代理，走 WinINET/WinHTTP 系统代理，补齐这两处（代理通时才设，免得把系统代理指到死端口）
-    if ($script:ProxyReachable) {
-    $proxyHostPort = ([System.Uri]$Proxy).Authority
-    try {
-        $inetKey = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Internet Settings', $true)
-        $inetKey.SetValue('ProxyEnable', 1, [Microsoft.Win32.RegistryValueKind]::DWord)
-        $inetKey.SetValue('ProxyServer', $proxyHostPort, [Microsoft.Win32.RegistryValueKind]::String)
-        & netsh winhttp set proxy $proxyHostPort | Out-Null
-        Write-Ok "系统代理 (WinINET/WinHTTP) 已指向 $proxyHostPort（供 VS Build Tools 下载）"
-    } catch {
-        Record-Failure '系统代理设置' $_.Exception.Message
-    }
-    }
-    if (-not $script:ProxyReachable) {
-        $script:SkipOnline = $true
-        Record-Failure '代理' "$Proxy 不可达，已跳过全部联网步骤（VS/Rust/npm/pnpm/ilspycmd），离线部分照常安装；确认 FlClash 已开且端口正确后重跑"
+        # 代理不可达时不写入死代理到用户环境变量，跳过联网步骤但照常安装离线部分
+        $SkipOnline = $true
+        Record-Failure '代理' "$Proxy 不可达，未写入代理并已跳过全部联网步骤（VS/Rust/pnpm/ilspycmd），离线部分照常安装；确认 FlClash 已开且端口正确后重跑"
     }
 } elseif ($NoProxy) {
-    # 清掉上次运行留下的代理配置，保证真直连
-    foreach ($v in 'HTTP_PROXY','HTTPS_PROXY','NODE_USE_ENV_PROXY') {
+    # 清掉上次运行留下的用户与系统代理配置，保证真直连
+    foreach ($v in 'HTTP_PROXY','HTTPS_PROXY','NODE_USE_ENV_PROXY','NO_PROXY') {
         [System.Environment]::SetEnvironmentVariable($v, $null, 'User')
         Remove-Item -Path "Env:$v" -ErrorAction SilentlyContinue
+    }
+    $inetKey = $null
+    try {
+        $inetKey = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Internet Settings', $true)
+        if ($inetKey) {
+            $inetKey.SetValue('ProxyEnable', 0, [Microsoft.Win32.RegistryValueKind]::DWord)
+        }
+        & netsh winhttp reset proxy | Out-Null
+        Write-Ok "已清除用户环境变量及系统 WinINET/WinHTTP 代理，使用直连"
+    } catch {
+        Write-Warn "清理系统代理失败: $($_.Exception.Message)"
+    } finally {
+        if ($inetKey) { $inetKey.Close() }
     }
     $script:ActiveProxy = $null
 }
 
 #endregion
 
-#region 3. 可选：补装 winget 离线包（自动识别额外 WindowsAppRuntime 依赖）
+#region 3. 可选：补装 winget 离线包（自动识别 x64 WindowsAppRuntime 依赖）
 
 if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
     $missingWinget = @($WingetPackages | Where-Object { -not (Test-Path (Join-Path $ScriptDir $_)) })
@@ -346,7 +383,11 @@ if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
         Write-Warn "系统缺少 winget，且目录缺少离线包 ($($missingWinget -join ', '))，已跳过 winget 安装"
     } else {
         Write-Info "系统缺少 winget，正在安装离线依赖与包体 ..."
-        $extraRuntime = @(Get-ChildItem -Path $ScriptDir -Filter 'Microsoft.WindowsAppRuntime*.appx' -File -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
+        $extraRuntime = @(
+            Get-ChildItem -Path $ScriptDir -File -ErrorAction SilentlyContinue |
+                Where-Object { $_.Name -like 'Microsoft.WindowsAppRuntime*x64*' -and $_.Extension -in '.appx', '.msix' } |
+                ForEach-Object { $_.Name }
+        )
         foreach ($pkg in ($WingetPackages[0..1] + $extraRuntime + $WingetPackages[2])) {
             try {
                 Add-AppxPackage -Path (Join-Path $ScriptDir $pkg)
@@ -368,14 +409,17 @@ if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
 
 foreach ($item in $Installers) {
     if ($SkipOnline -and $item.Online) {
-        Write-Warn "已指定 -SkipOnline，跳过需联网组件: $($item.Name)"
+        Write-Warn "跳过需联网组件: $($item.Name)"
         continue
     }
 
     $fullPath = Join-Path $ScriptDir $item.File
     switch ($item.Type) {
         'Exe' { Invoke-InstallerProcess -Name $item.Name -FilePath $fullPath -ArgumentList $item.Args }
-        'Msi' { Invoke-InstallerProcess -Name $item.Name -FilePath 'msiexec.exe' -ArgumentList "/i `"$fullPath`" /qn /norestart $($item.Args)" }
+        'Msi' {
+            $msiArgs = if ($item.Args) { "/i `"$fullPath`" /qn /norestart $($item.Args)" } else { "/i `"$fullPath`" /qn /norestart" }
+            Invoke-InstallerProcess -Name $item.Name -FilePath 'msiexec.exe' -ArgumentList $msiArgs
+        }
         'Zip' { Install-ZipTool -Name $item.Name -ZipPath $fullPath -Binaries $item.Binaries }
     }
 }
@@ -482,11 +526,11 @@ if (-not $SkipOnline) {
             Invoke-External '清除 npm proxy' { npm config delete proxy; npm config delete https-proxy; $global:LASTEXITCODE = 0 }
         }
         if ($script:ActiveProxy) {
-            $px = $script:ActiveProxy; Invoke-External '配置 npm proxy'       { npm config set proxy $px }.GetNewClosure()
-            Invoke-External '配置 npm https-proxy' { npm config set https-proxy $px }.GetNewClosure()
+            Invoke-External '配置 npm proxy'       { npm config set proxy $script:ActiveProxy }
+            Invoke-External '配置 npm https-proxy' { npm config set https-proxy $script:ActiveProxy }
         }
-        Invoke-External '升级 npm@latest' { npm install -g npm@latest --prefix 'C:\Program Files\nodejs' }
 
+        # Node.js 26 已自带最新配套 npm，不再原地 --prefix 覆盖安装以避免 Windows EPERM 文件锁损坏
         # Node.js 25+ 不再内置 corepack，需先单独安装
         if (-not (Get-Command corepack -ErrorAction SilentlyContinue)) {
             Invoke-External '安装 corepack' { npm install -g corepack }
@@ -496,7 +540,6 @@ if (-not $SkipOnline) {
             Invoke-External '启用 corepack'    { corepack enable }
             Invoke-External '激活 pnpm@latest' { corepack prepare pnpm@latest --activate }
         }
-
     } else {
         Record-Failure 'npm/pnpm 收尾' '未找到 npm 命令'
     }
@@ -506,8 +549,8 @@ if (-not $SkipOnline) {
             Invoke-External '清除 git proxy' { git config --global --unset http.proxy; git config --global --unset https.proxy; $global:LASTEXITCODE = 0 }
         }
         if ($script:ActiveProxy) {
-            $px = $script:ActiveProxy; Invoke-External '配置 git http.proxy'  { git config --global http.proxy $px }.GetNewClosure()
-            Invoke-External '配置 git https.proxy' { git config --global https.proxy $px }.GetNewClosure()
+            Invoke-External '配置 git http.proxy'  { git config --global http.proxy $script:ActiveProxy }
+            Invoke-External '配置 git https.proxy' { git config --global https.proxy $script:ActiveProxy }
         }
     } else {
         Record-Failure 'git 配置' '未找到 git 命令'
@@ -530,7 +573,7 @@ if (-not $SkipOnline) {
 
     Sync-SessionPath
 } else {
-    Write-Warn "已指定 -SkipOnline，跳过 npm/pnpm/git/Rust 联网收尾"
+    Write-Warn "已跳过 npm/pnpm/git/Rust/ilspycmd 联网收尾"
 }
 
 #endregion
@@ -582,7 +625,7 @@ foreach ($c in $checks) {
         try {
             $ErrorActionPreference = 'Continue'
             $global:LASTEXITCODE = 0
-            $out = (& $c.Cmd @($c.Args) 2>&1 | Select-Object -First 1) -as [string]
+            $out = (& $c.Cmd @($c.Args) 2>&1 | Where-Object { "$_".Trim() } | Select-Object -First 1) -as [string]
             if ($LASTEXITCODE -ne 0) {
                 Write-Host ("  [FAIL] {0,-13} 版本命令退出码 {1}: {2}" -f $c.Name, $LASTEXITCODE, $out) -ForegroundColor Red
                 if ($c.Required) { Record-Failure "验证 $($c.Name)" "版本命令退出码 $LASTEXITCODE" }
@@ -615,15 +658,14 @@ if (-not $SkipRea) {
     $cdpBrowser = @(
         'C:\Program Files\Google\Chrome\Application\chrome.exe'
         'C:\Program Files (x86)\Google\Chrome\Application\chrome.exe'
-        'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe'
         'C:\Program Files\Microsoft\Edge\Application\msedge.exe'
+        'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe'
     ) | Where-Object { Test-Path $_ } | Select-Object -First 1
     if ($cdpBrowser) {
         Write-Ok "CDP 浏览器可用: $cdpBrowser"
     } else {
         Write-Warn "未检测到 Chrome / Edge（REA 网页 CDP 观察需要 Chromium 系浏览器）"
     }
-
 }
 
 Write-Host "`n=== 汇总 ===" -ForegroundColor Cyan
