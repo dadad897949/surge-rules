@@ -9,15 +9,15 @@
        - jadx-*.zip        -> 解压到 C:\tools\jadx 并加入 PATH（Android APK 分析）
        - wabt-*.zip        -> 提取 wasm-validate / wasm-objdump / wasm2wat 到 C:\tools（WebAssembly 分析）
        - jq*.exe / jq*.zip -> 部署 jq.exe 到 C:\tools（REA 大型 JSON 证据视图投影）
-    3. 联网收尾：升级 npm、安装 corepack + 激活 pnpm、更新 Rust stable、全局安装官方 rea-agents CLI/MCP 及 ilspycmd。
+    3. 联网收尾：升级 npm、安装 corepack + 激活 pnpm、更新 Rust stable、全局安装 ilspycmd。
 .PARAMETER Proxy
     HTTP/HTTPS 代理地址，默认 http://127.0.0.1:7890。若端口不可达则自动回退直连。
 .PARAMETER NoProxy
     禁用代理检测与代理配置，全程直连。
 .PARAMETER SkipOnline
-    跳过所有需联网的步骤（VS Build Tools、Rust、npm/pnpm、rea-agents、ilspycmd）。
+    跳过所有需联网的步骤（VS Build Tools、Rust、npm/pnpm、ilspycmd）。
 .PARAMETER SkipRea
-    仅安装基础开发环境，跳过 rea-agents 与 REA 可选扩展配置。
+    仅安装基础开发环境，跳过 REA 可选扩展配置。
 #>
 [CmdletBinding()]
 param(
@@ -423,7 +423,7 @@ Sync-SessionPath
 
 #endregion
 
-#region 7. 联网收尾：npm / pnpm / git / Rust / REA (rea-agents) / ilspycmd
+#region 7. 联网收尾：npm / pnpm / git / Rust / ilspycmd
 
 if (-not $SkipOnline) {
     if (Get-Command npm -ErrorAction SilentlyContinue) {
@@ -443,13 +443,8 @@ if (-not $SkipOnline) {
             Invoke-External '激活 pnpm@latest' { corepack prepare pnpm@latest --activate }
         }
 
-        # 官方 REA CLI + MCP Server（仅从官方 npm 包 rea-agents 安装）
-        if (-not $SkipRea) {
-            Invoke-External '安装官方 rea-agents@latest' { npm install -g rea-agents@latest }
-            Sync-SessionPath
-        }
     } else {
-        Record-Failure 'npm/pnpm/rea-agents 收尾' '未找到 npm 命令'
+        Record-Failure 'npm/pnpm 收尾' '未找到 npm 命令'
     }
 
     if (Get-Command git -ErrorAction SilentlyContinue) {
@@ -478,7 +473,7 @@ if (-not $SkipOnline) {
 
     Sync-SessionPath
 } else {
-    Write-Warn "已指定 -SkipOnline，跳过 npm/pnpm/git/Rust/rea-agents 联网收尾"
+    Write-Warn "已指定 -SkipOnline，跳过 npm/pnpm/git/Rust 联网收尾"
 }
 
 #endregion
@@ -586,9 +581,6 @@ if ($script:Failures.Count -gt 0) {
 }
 
 Write-Ok "全部完成。请新开终端使环境变量生效。"
-if (-not $SkipRea -and -not $SkipOnline) {
-    Write-Info "下一步：在信任目录运行 'rea setup'（或 'npx rea-agents setup'）将 REA MCP 接入你的 Coding Agent（Claude Code / Codex / Cursor / Gemini CLI）。"
-}
 exit 0
 
 #endregion
