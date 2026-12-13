@@ -11,7 +11,7 @@
        - jq*.exe / jq*.zip -> 部署 jq.exe 到 C:\tools（REA 大型 JSON 证据视图投影）
     3. 联网收尾：升级 npm、安装 corepack + 激活 pnpm、更新 Rust stable、全局安装 ilspycmd。
 .PARAMETER Proxy
-    HTTP/HTTPS 代理地址，默认 http://127.0.0.1:7890。若端口不可达则自动回退直连。
+    HTTP/HTTPS 代理地址，默认 http://127.0.0.1:7890。联网下载强制走代理不回退直连；端口不可达时跳过全部联网步骤并报错（离线部分照常装）。
 .PARAMETER NoProxy
     禁用代理检测与代理配置，全程直连。
 .PARAMETER SkipOnline
@@ -47,7 +47,7 @@ $Installers = @(
     @{ Name = '.NET SDK 10';      File = 'dotnet-sdk-10.0-win-x64.exe';                Type = 'Exe'; Args = '/quiet /norestart';                                                                              Online = $false }
     @{ Name = 'Rustup';           File = 'rustup-init.exe';                            Type = 'Exe'; Args = '-y';                                                                                             Online = $true  }
     @{ Name = 'LLVM 23';          File = 'LLVM-23.1.7-win64.msi';                      Type = 'Msi'; Args = '';                                                                                               Online = $false }
-    @{ Name = 'PowerShell 7';     File = 'PowerShell-7.6.11-win-x64.msi';              Type = 'Msi'; Args = '';                                                                                               Online = $false }
+    @{ Name = 'PowerShell 7';     File = 'PowerShell-7.6.11-win-x64.msi';              Type = 'Msi'; Args = 'ADD_PATH=1';                                                                                               Online = $false }
     @{ Name = 'Git';              File = 'Git-2.56.1.2-64-bit.exe';                    Type = 'Exe'; Args = '/VERYSILENT /NORESTART';                                                                         Online = $false }
     @{ Name = '7-Zip';            File = '7z2606-x64.exe';                             Type = 'Exe'; Args = '/S';                                                                                             Online = $false }
     @{ Name = 'uv';               File = 'uv-x86_64-pc-windows-msvc.zip';              Type = 'Zip'; Binaries = @('uv.exe', 'uvx.exe');                                                                       Online = $false }
@@ -94,7 +94,8 @@ function Test-ProxyReachable([string]$ProxyUrl) {
 }
 
 function Add-MachinePathEntry([string[]]$Entries) {
-    $raw     = [System.Environment]::GetEnvironmentVariable('Path', 'Machine')
+    $envKey  = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SYSTEM\CurrentControlSet\Control\Session Manager\Environment', $true)
+    $raw     = $envKey.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
     $seen    = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     $current = [System.Collections.Generic.List[string]]::new()
 
@@ -118,7 +119,7 @@ function Add-MachinePathEntry([string[]]$Entries) {
     }
 
     if ($changed) {
-        [System.Environment]::SetEnvironmentVariable('Path', ($current -join ';'), 'Machine')
+        $envKey.SetValue('Path', ($current -join ';'), [Microsoft.Win32.RegistryValueKind]::ExpandString)
     }
 }
 
@@ -133,6 +134,8 @@ function Sync-SessionPath {
         (Join-Path $ToolsDir 'jadx\bin')
         'C:\Program Files\LLVM\bin'
         'C:\Program Files\nodejs'
+        'C:\Program Files\7-Zip'
+        (Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps')
     ) -join ';'
 
     $seen   = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
@@ -150,7 +153,16 @@ function Invoke-InstallerProcess([string]$Name, [string]$FilePath, [string]$Argu
     Write-Info "安装 $Name ..."
     try {
         $p = Start-Process -FilePath $FilePath -ArgumentList $ArgumentList -Wait -NoNewWindow -PassThru
-        if ($p.ExitCode -in 3010, 1641) {
+        $retry = 0
+        while ($p.ExitCode -eq 1618 -and $retry -lt 3) {
+            $retry++
+            Write-Warn "$Name 遇到另一安装进行中 (1618)，等 15 秒重试 ($retry/3) ..."
+            Start-Sleep -Seconds 15
+            $p = Start-Process -FilePath $FilePath -ArgumentList $ArgumentList -Wait -NoNewWindow -PassThru
+        }
+        if ($p.ExitCode -eq 1638) {
+            Write-Warn "$Name 系统已有另一版本 (1638)，按已安装处理"
+        } elseif ($p.ExitCode -in 3010, 1641) {
             $script:RebootRequired = $true
             Write-Warn "$Name 安装完成，需要重启生效 (ExitCode=$($p.ExitCode))"
         } elseif ($p.ExitCode -ne 0) {
@@ -272,7 +284,8 @@ if ($missing.Count -gt 0) {
 #region 2. 代理探测与配置
 
 if (-not $NoProxy -and -not $SkipOnline -and $Proxy) {
-    if (Test-ProxyReachable $Proxy) {
+    $script:ProxyReachable = Test-ProxyReachable $Proxy
+    if ($script:ProxyReachable) {
         $script:ActiveProxy = $Proxy
         [System.Environment]::SetEnvironmentVariable('HTTP_PROXY',  $Proxy, 'User')
         [System.Environment]::SetEnvironmentVariable('HTTPS_PROXY', $Proxy, 'User')
@@ -286,12 +299,41 @@ if (-not $NoProxy -and -not $SkipOnline -and $Proxy) {
         [System.Environment]::SetEnvironmentVariable('HTTPS_PROXY', $Proxy, 'User')
         $env:HTTP_PROXY  = $Proxy
         $env:HTTPS_PROXY = $Proxy
-        Write-Warn "代理 $Proxy 探测不可达, 仍强制走代理 (请确认 FlClash 已开且端口正确)"
+        Write-Warn "代理 $Proxy 探测不可达, 不回退直连 (请确认 FlClash 已开且端口正确)"
     }
     # 国外官方源, 经代理下载
     $env:RUSTUP_DIST_SERVER = 'https://static.rust-lang.org'
     $env:RUSTUP_UPDATE_ROOT = 'https://static.rust-lang.org/rustup'
     $env:COREPACK_NPM_REGISTRY = 'https://registry.npmjs.org'
+    # corepack >=0.35 需此开关才认 HTTP(S)_PROXY；NO_PROXY 防本地服务被塞进代理
+    $env:NODE_USE_ENV_PROXY = '1'
+    [System.Environment]::SetEnvironmentVariable('NODE_USE_ENV_PROXY', '1', 'User')
+    $env:NO_PROXY = 'localhost,127.0.0.1'
+    [System.Environment]::SetEnvironmentVariable('NO_PROXY', 'localhost,127.0.0.1', 'User')
+    # VS 安装器不吃环境变量代理，走 WinINET/WinHTTP 系统代理，补齐这两处（代理通时才设，免得把系统代理指到死端口）
+    if ($script:ProxyReachable) {
+    $proxyHostPort = ([System.Uri]$Proxy).Authority
+    try {
+        $inetKey = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Internet Settings', $true)
+        $inetKey.SetValue('ProxyEnable', 1, [Microsoft.Win32.RegistryValueKind]::DWord)
+        $inetKey.SetValue('ProxyServer', $proxyHostPort, [Microsoft.Win32.RegistryValueKind]::String)
+        & netsh winhttp set proxy $proxyHostPort | Out-Null
+        Write-Ok "系统代理 (WinINET/WinHTTP) 已指向 $proxyHostPort（供 VS Build Tools 下载）"
+    } catch {
+        Record-Failure '系统代理设置' $_.Exception.Message
+    }
+    }
+    if (-not $script:ProxyReachable) {
+        $script:SkipOnline = $true
+        Record-Failure '代理' "$Proxy 不可达，已跳过全部联网步骤（VS/Rust/npm/pnpm/ilspycmd），离线部分照常安装；确认 FlClash 已开且端口正确后重跑"
+    }
+} elseif ($NoProxy) {
+    # 清掉上次运行留下的代理配置，保证真直连
+    foreach ($v in 'HTTP_PROXY','HTTPS_PROXY','NODE_USE_ENV_PROXY') {
+        [System.Environment]::SetEnvironmentVariable($v, $null, 'User')
+        Remove-Item -Path "Env:$v" -ErrorAction SilentlyContinue
+    }
+    $script:ActiveProxy = $null
 }
 
 #endregion
@@ -309,7 +351,11 @@ if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
             try {
                 Add-AppxPackage -Path (Join-Path $ScriptDir $pkg)
             } catch {
-                Record-Failure "winget ($pkg)" $_.Exception.Message
+                if ($_.Exception.Message -match '0x80073D06|higher version|更高版本') {
+                    Write-Warn "winget 依赖 $pkg 系统已有更高版本，跳过"
+                } else {
+                    Record-Failure "winget ($pkg)" $_.Exception.Message
+                }
             }
         }
         Sync-SessionPath
@@ -329,7 +375,7 @@ foreach ($item in $Installers) {
     $fullPath = Join-Path $ScriptDir $item.File
     switch ($item.Type) {
         'Exe' { Invoke-InstallerProcess -Name $item.Name -FilePath $fullPath -ArgumentList $item.Args }
-        'Msi' { Invoke-InstallerProcess -Name $item.Name -FilePath 'msiexec.exe' -ArgumentList "/i `"$fullPath`" /qn /norestart" }
+        'Msi' { Invoke-InstallerProcess -Name $item.Name -FilePath 'msiexec.exe' -ArgumentList "/i `"$fullPath`" /qn /norestart $($item.Args)" }
         'Zip' { Install-ZipTool -Name $item.Name -ZipPath $fullPath -Binaries $item.Binaries }
     }
 }
@@ -341,6 +387,7 @@ foreach ($item in $Installers) {
 $extraMachinePaths = [System.Collections.Generic.List[string]]::new()
 $extraMachinePaths.Add($ToolsDir)
 $extraMachinePaths.Add('C:\Program Files\LLVM\bin')
+$extraMachinePaths.Add('C:\Program Files\7-Zip')
 
 if (-not $SkipRea) {
     New-Item -ItemType Directory -Force -Path $ToolsDir | Out-Null
@@ -390,8 +437,12 @@ if (-not $SkipRea) {
     $jqExe = Get-ChildItem -Path $ScriptDir -Filter 'jq*.exe' -File -ErrorAction SilentlyContinue | Select-Object -First 1
     $jqZip = Get-ChildItem -Path $ScriptDir -Filter 'jq*.zip' -File -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($jqExe) {
-        Copy-Item -Path $jqExe.FullName -Destination (Join-Path $ToolsDir 'jq.exe') -Force
-        Write-Ok "jq 已部署到 $ToolsDir\jq.exe"
+        try {
+            Copy-Item -Path $jqExe.FullName -Destination (Join-Path $ToolsDir 'jq.exe') -Force
+            Write-Ok "jq 已部署到 $ToolsDir\jq.exe"
+        } catch {
+            Record-Failure 'jq' $_.Exception.Message
+        }
     } elseif ($jqZip) {
         Install-ZipTool -Name 'jq' -ZipPath $jqZip.FullName -Binaries @('jq.exe')
     } else {
@@ -427,11 +478,14 @@ Sync-SessionPath
 
 if (-not $SkipOnline) {
     if (Get-Command npm -ErrorAction SilentlyContinue) {
+        if ($NoProxy) {
+            Invoke-External '清除 npm proxy' { npm config delete proxy; npm config delete https-proxy; $global:LASTEXITCODE = 0 }
+        }
         if ($script:ActiveProxy) {
             $px = $script:ActiveProxy; Invoke-External '配置 npm proxy'       { npm config set proxy $px }.GetNewClosure()
             Invoke-External '配置 npm https-proxy' { npm config set https-proxy $px }.GetNewClosure()
         }
-        Invoke-External '升级 npm@latest' { npm install -g npm@latest }
+        Invoke-External '升级 npm@latest' { npm install -g npm@latest --prefix 'C:\Program Files\nodejs' }
 
         # Node.js 25+ 不再内置 corepack，需先单独安装
         if (-not (Get-Command corepack -ErrorAction SilentlyContinue)) {
@@ -448,6 +502,9 @@ if (-not $SkipOnline) {
     }
 
     if (Get-Command git -ErrorAction SilentlyContinue) {
+        if ($NoProxy) {
+            Invoke-External '清除 git proxy' { git config --global --unset http.proxy; git config --global --unset https.proxy; $global:LASTEXITCODE = 0 }
+        }
         if ($script:ActiveProxy) {
             $px = $script:ActiveProxy; Invoke-External '配置 git http.proxy'  { git config --global http.proxy $px }.GetNewClosure()
             Invoke-External '配置 git https.proxy' { git config --global https.proxy $px }.GetNewClosure()
@@ -509,7 +566,9 @@ $checks = @(
     @{ Name = 'clang';        Cmd = 'clang';        Args = @('--version'); Required = $true  }
     @{ Name = 'lld-link';     Cmd = 'lld-link';     Args = @('--version'); Required = $true  }
     @{ Name = 'llvm-objdump'; Cmd = 'llvm-objdump'; Args = @('--version'); Required = $true  }
-    @{ Name = 'rea';          Cmd = 'rea';          Args = @('--version'); Required = $false }
+    @{ Name = '7z';           Cmd = '7z';           Args = @('i');         Required = $true  }
+    @{ Name = 'python';       Cmd = 'python';       Args = @('--version'); Required = $true  }
+    @{ Name = 'pip';          Cmd = 'pip';          Args = @('--version'); Required = $true  }
     @{ Name = 'jq';           Cmd = 'jq';           Args = @('--version'); Required = $false }
     @{ Name = 'jadx';         Cmd = 'jadx';         Args = @('--version'); Required = $false }
     @{ Name = 'wasm2wat';     Cmd = 'wasm2wat';     Args = @('--version'); Required = $false }
@@ -517,19 +576,28 @@ $checks = @(
 )
 
 foreach ($c in $checks) {
+    if (-not $SkipOnline -and $c.Name -in 'pnpm','rustc','cargo') { $c.Required = $true }
     if (Get-Command $c.Cmd -ErrorAction SilentlyContinue) {
         $prevEap = $ErrorActionPreference
         try {
             $ErrorActionPreference = 'Continue'
+            $global:LASTEXITCODE = 0
             $out = (& $c.Cmd @($c.Args) 2>&1 | Select-Object -First 1) -as [string]
-            Write-Host ("  [ OK ] {0,-13} {1}" -f $c.Name, $out) -ForegroundColor Green
+            if ($LASTEXITCODE -ne 0) {
+                Write-Host ("  [FAIL] {0,-13} 版本命令退出码 {1}: {2}" -f $c.Name, $LASTEXITCODE, $out) -ForegroundColor Red
+                if ($c.Required) { Record-Failure "验证 $($c.Name)" "版本命令退出码 $LASTEXITCODE" }
+            } else {
+                Write-Host ("  [ OK ] {0,-13} {1}" -f $c.Name, $out) -ForegroundColor Green
+            }
         } catch {
             Write-Host ("  [WARN] {0,-13} 执行异常: {1}" -f $c.Name, $_.Exception.Message) -ForegroundColor Yellow
+            if ($c.Required) { Record-Failure "验证 $($c.Name)" $_.Exception.Message }
         } finally {
             $ErrorActionPreference = $prevEap
         }
     } elseif ($c.Required) {
         Write-Host ("  [MISS] {0,-13} 未在当前 PATH 中找到" -f $c.Name) -ForegroundColor Yellow
+        Record-Failure "验证 $($c.Name)" '未在 PATH 中找到'
     } else {
         Write-Host ("  [OPT ] {0,-13} 未安装（按需可选）" -f $c.Name) -ForegroundColor DarkGray
     }
@@ -556,16 +624,6 @@ if (-not $SkipRea) {
         Write-Warn "未检测到 Chrome / Edge（REA 网页 CDP 观察需要 Chromium 系浏览器）"
     }
 
-    if (Get-Command rea -ErrorAction SilentlyContinue) {
-        Write-Info "运行只读引擎探测: rea providers --json"
-        $prevEap = $ErrorActionPreference
-        try {
-            $ErrorActionPreference = 'Continue'
-            rea providers --json
-        } finally {
-            $ErrorActionPreference = $prevEap
-        }
-    }
 }
 
 Write-Host "`n=== 汇总 ===" -ForegroundColor Cyan
