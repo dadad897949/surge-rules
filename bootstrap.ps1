@@ -39,7 +39,6 @@ Install-Winget 'Python.Python.3.13' 'Python 3.13'
 Install-Winget 'astral-sh.uv' 'uv'
 Install-Winget 'EclipseAdoptium.Temurin.21.JDK' 'JDK 21'
 Install-Winget 'Microsoft.DotNet.SDK.10' '.NET SDK 10'
-Install-Winget 'Rustlang.Rustup' 'Rust (rustup)'
 
 # 3. 日常
 Install-Winget 'Microsoft.PowerShell' 'PowerShell 7'
@@ -50,8 +49,7 @@ Install-Winget 'LLVM.LLVM' 'LLVM/Clang'
 
 # 刷新 PATH
 $env:Path = [System.Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' +
-            [System.Environment]::GetEnvironmentVariable('Path', 'User') + ';' +
-            "$env:USERPROFILE\.cargo\bin"
+            [System.Environment]::GetEnvironmentVariable('Path', 'User')
 
 # 4. npm 升级 + pnpm
 npm install -g npm@latest
@@ -59,11 +57,7 @@ if (-not (Get-Command corepack -ErrorAction SilentlyContinue)) { npm install -g 
 corepack enable
 corepack prepare pnpm@latest --activate
 
-# 5. Rust 工具链更新到最新 stable
-rustup update stable
-rustup default stable
-
-# 6. 代理
+# 5. 代理
 if ($Proxy) {
     [System.Environment]::SetEnvironmentVariable('HTTP_PROXY',  $Proxy, 'User')
     [System.Environment]::SetEnvironmentVariable('HTTPS_PROXY', $Proxy, 'User')
@@ -77,7 +71,7 @@ if ($Proxy) {
 
 Write-Host "`n=== 验证 ===" -ForegroundColor Cyan
 pwsh -v; node -v; npm -v; pnpm -v; py -3 --version; uv --version
-java -version; dotnet --version; rustc --version; cargo --version; git --version; rg --version; clang --version
+java -version; dotnet --version; git --version; rg --version; clang --version
 Write-Host "`n完成。新开终端后所有命令生效。" -ForegroundColor Green
 
 # UTF-8: pwsh 7 profile
