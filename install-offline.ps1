@@ -9,13 +9,13 @@
        - jadx-*.zip        -> 解压到 C:\tools\jadx 并加入 PATH（Android APK 分析）
        - wabt-*.zip        -> 提取 wasm-validate / wasm-objdump / wasm2wat 到 C:\tools（WebAssembly 分析）
        - jq*.exe / jq*.zip -> 部署 jq.exe 到 C:\tools（REA 大型 JSON 证据视图投影）
-    3. 联网收尾：安装 corepack + 激活 pnpm、更新 Rust stable、全局安装 ilspycmd。
+    3. 联网收尾：安装 corepack + 激活 pnpm、全局安装 ilspycmd。
 .PARAMETER Proxy
     HTTP/HTTPS 代理地址，默认 http://127.0.0.1:7890。联网下载强制走代理不回退直连；端口不可达时不写入死代理，跳过全部联网步骤并报错（离线部分照常装）。
 .PARAMETER NoProxy
     禁用代理并清除已写入的用户/WinINET/WinHTTP/npm/git 代理配置，全程直连。
 .PARAMETER SkipOnline
-    跳过所有需联网的步骤（VS Build Tools、Rust、pnpm、ilspycmd）。
+    跳过所有需联网的步骤（VS Build Tools、pnpm、ilspycmd）。
 .PARAMETER SkipRea
     仅安装基础开发环境，跳过 REA 可选扩展配置。
 #>
@@ -48,7 +48,6 @@ $Installers = @(
     @{ Name = 'Python 3.13';      File = 'python-3.13.17-amd64.exe';                   Type = 'Exe'; Args = '/quiet InstallAllUsers=1 PrependPath=1 Include_launcher=1 Include_pip=1';                          Online = $false }
     @{ Name = 'Temurin JDK 21';   File = 'temurin-jdk21-x64.msi';                      Type = 'Msi'; Args = '';                                                                                               Online = $false }
     @{ Name = '.NET SDK 10';      File = 'dotnet-sdk-10.0-win-x64.exe';                Type = 'Exe'; Args = '/quiet /norestart';                                                                              Online = $false }
-    @{ Name = 'Rustup';           File = 'rustup-init.exe';                            Type = 'Exe'; Args = '-y';                                                                                             Online = $true  }
     @{ Name = 'LLVM 23';          File = 'LLVM-23.1.7-win64.msi';                      Type = 'Msi'; Args = '';                                                                                               Online = $false }
     @{ Name = 'PowerShell 7';     File = 'PowerShell-7.6.11-win-x64.msi';              Type = 'Msi'; Args = 'ADD_PATH=1';                                                                                     Online = $false }
     @{ Name = 'Git';              File = 'Git-2.56.1.2-64-bit.exe';                    Type = 'Exe'; Args = '/VERYSILENT /NORESTART';                                                                         Online = $false }
@@ -155,7 +154,6 @@ function Sync-SessionPath {
     $parts = @(
         [System.Environment]::GetEnvironmentVariable('Path', 'Machine')
         [System.Environment]::GetEnvironmentVariable('Path', 'User')
-        (Join-Path $env:USERPROFILE '.cargo\bin')
         (Join-Path $env:USERPROFILE '.dotnet\tools')
         (Join-Path $env:APPDATA 'npm')
         $ToolsDir
@@ -324,8 +322,6 @@ if (-not $NoProxy -and -not $SkipOnline -and $Proxy) {
         $env:https_proxy = $Proxy
 
         # 国外官方源，经代理下载
-        $env:RUSTUP_DIST_SERVER    = 'https://static.rust-lang.org'
-        $env:RUSTUP_UPDATE_ROOT    = 'https://static.rust-lang.org/rustup'
         $env:COREPACK_NPM_REGISTRY = 'https://registry.npmjs.org'
 
         # corepack >=0.35 需此开关才认 HTTP(S)_PROXY；NO_PROXY 防本地服务被塞进代理
@@ -355,7 +351,7 @@ if (-not $NoProxy -and -not $SkipOnline -and $Proxy) {
     } else {
         # 代理不可达时不写入死代理到用户环境变量，跳过联网步骤但照常安装离线部分
         $SkipOnline = $true
-        Record-Failure '代理' "$Proxy 不可达，未写入代理并已跳过全部联网步骤（VS/Rust/pnpm/ilspycmd），离线部分照常安装；确认 FlClash 已开且端口正确后重跑"
+        Record-Failure '代理' "$Proxy 不可达，未写入代理并已跳过全部联网步骤（VS/pnpm/ilspycmd），离线部分照常安装；确认 FlClash 已开且端口正确后重跑"
     }
 } elseif ($NoProxy) {
     # 清掉上次运行留下的用户与系统代理配置，保证真直连
@@ -529,7 +525,7 @@ Sync-SessionPath
 
 #endregion
 
-#region 7. 联网收尾：npm / pnpm / git / Rust / ilspycmd
+#region 7. 联网收尾：npm / pnpm / git / ilspycmd
 
 if (-not $SkipOnline) {
     if (Get-Command npm -ErrorAction SilentlyContinue) {
@@ -567,13 +563,6 @@ if (-not $SkipOnline) {
         Record-Failure 'git 配置' '未找到 git 命令'
     }
 
-    if (Get-Command rustup -ErrorAction SilentlyContinue) {
-        Invoke-External '更新 Rust stable'     { rustup update stable }
-        Invoke-External '设置默认工具链 stable' { rustup default stable }
-    } else {
-        Record-Failure 'Rust 工具链收尾' '未找到 rustup 命令'
-    }
-
     # 可选：为 REA 的 .NET 深度反编译补装 ilspycmd
     if (-not $SkipRea -and (Get-Command dotnet -ErrorAction SilentlyContinue)) {
         if (-not (Get-Command ilspycmd -ErrorAction SilentlyContinue)) {
@@ -584,7 +573,7 @@ if (-not $SkipOnline) {
 
     Sync-SessionPath
 } else {
-    Write-Warn "已跳过 npm/pnpm/git/Rust/ilspycmd 联网收尾"
+    Write-Warn "已跳过 npm/pnpm/git/ilspycmd 联网收尾"
 }
 
 #endregion
@@ -613,8 +602,6 @@ $checks = @(
     @{ Name = 'java';         Cmd = 'java';         Args = @('-version');  Required = $true  }
     @{ Name = 'javac';        Cmd = 'javac';        Args = @('-version');  Required = $true  }
     @{ Name = 'dotnet';       Cmd = 'dotnet';       Args = @('--version'); Required = $true  }
-    @{ Name = 'rustc';        Cmd = 'rustc';        Args = @('--version'); Required = $false }
-    @{ Name = 'cargo';        Cmd = 'cargo';        Args = @('--version'); Required = $false }
     @{ Name = 'git';          Cmd = 'git';          Args = @('--version'); Required = $true  }
     @{ Name = 'rg';           Cmd = 'rg';           Args = @('--version'); Required = $true  }
     @{ Name = 'clang';        Cmd = 'clang';        Args = @('--version'); Required = $true  }
@@ -630,7 +617,7 @@ $checks = @(
 )
 
 foreach ($c in $checks) {
-    if (-not $SkipOnline -and $c.Name -in 'pnpm','rustc','cargo') { $c.Required = $true }
+    if (-not $SkipOnline -and $c.Name -eq 'pnpm') { $c.Required = $true }
     if (Get-Command $c.Cmd -ErrorAction SilentlyContinue) {
         $prevEap = $ErrorActionPreference
         try {
