@@ -30,8 +30,6 @@ function Install-Winget($Id, $Name) {
 # 1. 运行库与编译依赖
 Install-Winget 'Microsoft.VCRedist.2015+.x64' 'VC++ 运行库 x64'
 Install-Winget 'Microsoft.VCRedist.2015+.x86' 'VC++ 运行库 x86'
-Write-Host "安装 VS Build Tools (MSVC + Windows SDK) ..." -ForegroundColor Cyan
-winget install -e --id Microsoft.VisualStudio.2022.BuildTools --source winget --silent --accept-source-agreements --accept-package-agreements --disable-interactivity --override "--quiet --wait --norestart --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
 
 # 2. 底座
 Install-Winget 'OpenJS.NodeJS.LTS' 'Node.js LTS'
