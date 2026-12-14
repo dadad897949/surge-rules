@@ -15,7 +15,7 @@
 .PARAMETER NoProxy
     禁用代理并清除已写入的用户/WinINET/WinHTTP/npm/git 代理配置，全程直连。
 .PARAMETER SkipOnline
-    跳过所有需联网的步骤（VS Build Tools、pnpm、ilspycmd）。
+    跳过所有需联网的步骤（pnpm、ilspycmd）。
 .PARAMETER SkipRea
     仅安装基础开发环境，跳过 REA 可选扩展配置。
 #>
@@ -43,7 +43,6 @@ $script:ActiveProxy    = $null
 $Installers = @(
     @{ Name = 'VC++ x64';         File = 'vc_redist.x64.exe';                          Type = 'Exe'; Args = '/quiet /norestart';                                                                              Online = $false }
     @{ Name = 'VC++ x86';         File = 'vc_redist.x86.exe';                          Type = 'Exe'; Args = '/quiet /norestart';                                                                              Online = $false }
-    @{ Name = 'VS Build Tools';   File = 'vs_BuildTools.exe';                          Type = 'Exe'; Args = '--quiet --wait --norestart --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended';  Online = $true  }
     @{ Name = 'Node.js 26';       File = 'node-v26.15.0-x64.msi';                      Type = 'Msi'; Args = '';                                                                                               Online = $false }
     @{ Name = 'Python 3.13';      File = 'python-3.13.17-amd64.exe';                   Type = 'Exe'; Args = '/quiet InstallAllUsers=1 PrependPath=1 Include_launcher=1 Include_pip=1';                          Online = $false }
     @{ Name = 'Temurin JDK 21';   File = 'temurin-jdk21-x64.msi';                      Type = 'Msi'; Args = '';                                                                                               Online = $false }
@@ -332,7 +331,7 @@ if (-not $NoProxy -and -not $SkipOnline -and $Proxy) {
 
         Write-Ok "代理可用，已启用: $Proxy"
 
-        # VS 安装器走 WinINET/WinHTTP 系统代理，补齐两处并配置本地绕过
+        # 部分联网工具走 WinINET/WinHTTP 系统代理，补齐两处并配置本地绕过
         $proxyHostPort = ([System.Uri]$Proxy).Authority
         $inetKey = $null
         try {
@@ -351,7 +350,7 @@ if (-not $NoProxy -and -not $SkipOnline -and $Proxy) {
     } else {
         # 代理不可达时不写入死代理到用户环境变量，跳过联网步骤但照常安装离线部分
         $SkipOnline = $true
-        Record-Failure '代理' "$Proxy 不可达，未写入代理并已跳过全部联网步骤（VS/pnpm/ilspycmd），离线部分照常安装；确认 FlClash 已开且端口正确后重跑"
+        Record-Failure '代理' "$Proxy 不可达，未写入代理并已跳过全部联网步骤（pnpm/ilspycmd），离线部分照常安装；确认 FlClash 已开且端口正确后重跑"
     }
 } elseif ($NoProxy) {
     # 清掉上次运行留下的用户与系统代理配置，保证真直连
