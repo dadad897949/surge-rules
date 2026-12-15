@@ -10,11 +10,13 @@ if ($Proxy) { $env:HTTP_PROXY = $Proxy; $env:HTTPS_PROXY = $Proxy }
 if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
     Write-Host "未检测到 winget，正在安装 ..." -ForegroundColor Cyan
     $tmp = "$env:TEMP\winget-bootstrap"; New-Item -ItemType Directory -Force $tmp | Out-Null
-    Invoke-WebRequest 'https://aka.ms/Microsoft.VCLibs.x64.14.00.Desktop.appx' -OutFile "$tmp\VCLibs.appx"
-    Invoke-WebRequest 'https://github.com/microsoft/microsoft-ui-xaml/releases/download/v2.8.6/Microsoft.UI.Xaml.2.8.x64.appx' -OutFile "$tmp\UIXaml.appx"
+    # winget 依赖：VCLibs x2 + WindowsAppRuntime 1.8，取微软 winget 官方依赖包
+    Invoke-WebRequest 'https://github.com/microsoft/winget-cli/releases/download/v1.30.320/DesktopAppInstaller_Dependencies.zip' -OutFile "$tmp\deps.zip"
+    Expand-Archive "$tmp\deps.zip" -DestinationPath "$tmp\deps" -Force
     Invoke-WebRequest 'https://aka.ms/getwinget' -OutFile "$tmp\winget.msixbundle"
-    Add-AppxPackage "$tmp\VCLibs.appx"
-    Add-AppxPackage "$tmp\UIXaml.appx"
+    foreach ($pkg in (Get-ChildItem "$tmp\deps\x64\*.appx")) {
+        try { Add-AppxPackage $pkg.FullName } catch { Write-Host "依赖 $($pkg.Name) 跳过: $($_.Exception.Message)" -ForegroundColor Yellow }
+    }
     Add-AppxPackage "$tmp\winget.msixbundle"
     $env:Path = [System.Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' +
                 [System.Environment]::GetEnvironmentVariable('Path', 'User')
