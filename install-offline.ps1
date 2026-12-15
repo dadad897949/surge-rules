@@ -1,30 +1,22 @@
 ﻿#Requires -RunAsAdministrator
 <#
 .SYNOPSIS
-    Windows 开发与 REA (morluto/rea) 逆向分析环境半离线一键安装脚本（管理员 PowerShell 运行）。
+    Windows 开发环境半离线一键安装脚本（管理员 PowerShell 运行）。
 .DESCRIPTION
     1. 离线安装基础运行库、Node.js 26、Python 3.13、完整 JDK 21、.NET 10、LLVM、Git、PowerShell 7、uv、ripgrep 等。
-    2. 自动检测并部署当前目录中的可选 REA 扩展离线包：
-       - ghidra_12.1*.zip  -> 解压到 C:\tools\ghidra 并设置系统级 GHIDRA_INSTALL_DIR（原生二进制反编译）
-       - jadx-*.zip        -> 解压到 C:\tools\jadx 并加入 PATH（Android APK 分析）
-       - wabt-*.zip        -> 提取 wasm-validate / wasm-objdump / wasm2wat 到 C:\tools（WebAssembly 分析）
-       - jq*.exe / jq*.zip -> 部署 jq.exe 到 C:\tools（REA 大型 JSON 证据视图投影）
-    3. 联网收尾：安装 corepack + 激活 pnpm、全局安装 ilspycmd。
+    2. 联网收尾：安装 corepack + 激活 pnpm、全局安装 ilspycmd。
 .PARAMETER Proxy
     HTTP/HTTPS 代理地址，默认 http://127.0.0.1:7890。联网下载强制走代理不回退直连；端口不可达时不写入死代理，跳过全部联网步骤并报错（离线部分照常装）。
 .PARAMETER NoProxy
     禁用代理并清除已写入的用户/WinINET/WinHTTP/npm/git 代理配置，全程直连。
 .PARAMETER SkipOnline
     跳过所有需联网的步骤（pnpm、ilspycmd）。
-.PARAMETER SkipRea
-    仅安装基础开发环境，跳过 REA 可选扩展配置。
 #>
 [CmdletBinding()]
 param(
     [string]$Proxy = 'http://127.0.0.1:7890',
     [switch]$NoProxy,
-    [switch]$SkipOnline,
-    [switch]$SkipRea
+    [switch]$SkipOnline
 )
 
 if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
@@ -56,8 +48,9 @@ $Installers = @(
 )
 
 $WingetPackages = @(
+    'Microsoft.VCLibs.x64.14.00.appx'
     'Microsoft.VCLibs.x64.14.00.Desktop.appx'
-    'Microsoft.UI.Xaml.2.8.x64.appx'
+    'Microsoft.WindowsAppRuntime.1.8.x64.appx'
     'winget.msixbundle'
 )
 
@@ -156,7 +149,6 @@ function Sync-SessionPath {
         (Join-Path $env:USERPROFILE '.dotnet\tools')
         (Join-Path $env:APPDATA 'npm')
         $ToolsDir
-        (Join-Path $ToolsDir 'jadx\bin')
         'C:\Program Files\LLVM\bin'
         'C:\Program Files\nodejs'
         'C:\Program Files\7-Zip'
@@ -216,36 +208,6 @@ function Install-ZipTool([string]$Name, [string]$ZipPath, [string[]]$Binaries) {
         Write-Ok "$Name 已部署到 $ToolsDir"
     } catch {
         Record-Failure $Name $_.Exception.Message
-    } finally {
-        if (Test-Path $tmp) { Remove-Item -Path $tmp -Recurse -Force -ErrorAction SilentlyContinue }
-    }
-}
-
-function Install-ZipDirectory([string]$Name, [string]$ZipPath, [string]$TargetDir, [string]$MarkerRelativePath) {
-    Write-Info "解压部署 $Name -> $TargetDir ..."
-    # 在目标同盘创建临时目录，避免 %TEMP% 位于其他盘符时 Move-Item 跨卷失败
-    $parentDir = Split-Path -Parent $TargetDir
-    $tmp = Join-Path $parentDir (".tmp-" + [System.Guid]::NewGuid().ToString('N'))
-    try {
-        New-Item -ItemType Directory -Force -Path $parentDir, $tmp | Out-Null
-        Expand-Archive -Path $ZipPath -DestinationPath $tmp -Force
-
-        # 若压缩包顶层仅含单一目录则自动剥离一层，避免套娃目录
-        $topItems = @(Get-ChildItem -Path $tmp)
-        $srcRoot  = if ($topItems.Count -eq 1 -and $topItems[0].PSIsContainer) { $topItems[0].FullName } else { $tmp }
-
-        if ($MarkerRelativePath -and -not (Test-Path (Join-Path $srcRoot $MarkerRelativePath))) {
-            throw "解压后未找到预期文件: $MarkerRelativePath"
-        }
-        if (Test-Path $TargetDir) {
-            Remove-Item -Path $TargetDir -Recurse -Force
-        }
-        Move-Item -Path $srcRoot -Destination $TargetDir
-        Write-Ok "$Name 已部署到 $TargetDir"
-        return $true
-    } catch {
-        Record-Failure $Name $_.Exception.Message
-        return $false
     } finally {
         if (Test-Path $tmp) { Remove-Item -Path $tmp -Recurse -Force -ErrorAction SilentlyContinue }
     }
@@ -376,7 +338,7 @@ if (-not $NoProxy -and -not $SkipOnline -and $Proxy) {
 
 #endregion
 
-#region 3. 可选：补装 winget 离线包（自动识别 x64 WindowsAppRuntime 依赖）
+#region 3. 可选：补装 winget 离线包（VCLibs + WindowsAppRuntime 1.8 依赖）
 
 $wingetOk = $false
 if (Get-Command winget -ErrorAction SilentlyContinue) {
@@ -388,17 +350,22 @@ if (-not $wingetOk) {
         Write-Warn "系统缺少 winget，且目录缺少离线包 ($($missingWinget -join ', '))，已跳过 winget 安装"
     } else {
         Write-Info "系统缺少 winget，正在安装离线依赖与包体 ..."
-        $extraRuntime = @(
-            Get-ChildItem -Path $ScriptDir -File -ErrorAction SilentlyContinue |
-                Where-Object { $_.Name -like 'Microsoft.WindowsAppRuntime*x64*' -and $_.Extension -in '.appx', '.msix' } |
-                ForEach-Object { $_.Name }
-        )
-        foreach ($pkg in ($WingetPackages[0..1] + $extraRuntime + $WingetPackages[2])) {
+        $appxNames = @{
+            'Microsoft.VCLibs.x64.14.00.appx' = 'Microsoft.VCLibs.140.00'
+            'Microsoft.VCLibs.x64.14.00.Desktop.appx' = 'Microsoft.VCLibs.140.00.UWPDesktop'
+            'Microsoft.WindowsAppRuntime.1.8.x64.appx' = 'Microsoft.WindowsAppRuntime.1.8'
+            'winget.msixbundle' = 'Microsoft.DesktopAppInstaller'
+        }
+        foreach ($pkg in $WingetPackages) {
+            if (Get-AppxPackage -AllUsers -Name $appxNames[$pkg] -ErrorAction SilentlyContinue) {
+                Write-Skip "winget 依赖 $pkg 系统已安装，跳过"
+                continue
+            }
             try {
                 Add-AppxPackage -Path (Join-Path $ScriptDir $pkg)
             } catch {
-                if ($_.Exception.Message -match '0x80073D06|higher version|更高版本') {
-                    Write-Warn "winget 依赖 $pkg 系统已有更高版本，跳过"
+                if ($_.Exception.Message -match '0x80073D02|0x80073D06|higher version|更高版本|正在使用') {
+                    Write-Warn "winget 依赖 $pkg 已存在或资源占用，跳过"
                 } else {
                     Record-Failure "winget ($pkg)" $_.Exception.Message
                 }
@@ -432,73 +399,12 @@ foreach ($item in $Installers) {
 
 #endregion
 
-#region 5. 可选：部署 REA (morluto/rea) 扩展离线工具
+#region 5. PATH 准备
 
 $extraMachinePaths = [System.Collections.Generic.List[string]]::new()
 $extraMachinePaths.Add($ToolsDir)
 $extraMachinePaths.Add('C:\Program Files\LLVM\bin')
 $extraMachinePaths.Add('C:\Program Files\7-Zip')
-
-if (-not $SkipRea) {
-    New-Item -ItemType Directory -Force -Path $ToolsDir | Out-Null
-
-    # 5.1 Ghidra 12.1.x（REA 原生二进制反编译依赖，需匹配 12.1.x 并配置 GHIDRA_INSTALL_DIR）
-    $ghidraDir = Join-Path $ToolsDir 'ghidra'
-    $ghidraZip = Get-ChildItem -Path $ScriptDir -Filter 'ghidra_12.1*.zip' -File -ErrorAction SilentlyContinue |
-                 Sort-Object Name -Descending | Select-Object -First 1
-    if ($ghidraZip) {
-        if (Install-ZipDirectory -Name 'Ghidra 12.1.x' -ZipPath $ghidraZip.FullName -TargetDir $ghidraDir -MarkerRelativePath 'support\analyzeHeadless.bat') {
-            [System.Environment]::SetEnvironmentVariable('GHIDRA_INSTALL_DIR', $ghidraDir, 'Machine')
-            $env:GHIDRA_INSTALL_DIR = $ghidraDir
-            Write-Ok "已设置 GHIDRA_INSTALL_DIR=$ghidraDir"
-        }
-    } elseif (Test-Path (Join-Path $ghidraDir 'support\analyzeHeadless.bat')) {
-        [System.Environment]::SetEnvironmentVariable('GHIDRA_INSTALL_DIR', $ghidraDir, 'Machine')
-        $env:GHIDRA_INSTALL_DIR = $ghidraDir
-        Write-Ok "检测到现有 Ghidra，已确保 GHIDRA_INSTALL_DIR=$ghidraDir"
-    } else {
-        Write-Skip "未发现 ghidra_12.1*.zip（如需 REA 原生二进制反编译，将 Ghidra 12.1.x zip 放入同目录重跑即可）"
-    }
-
-    # 5.2 JADX（REA Android APK 分析依赖）
-    $jadxDir = Join-Path $ToolsDir 'jadx'
-    $jadxZip = Get-ChildItem -Path $ScriptDir -Filter 'jadx-*.zip' -File -ErrorAction SilentlyContinue |
-               Sort-Object Name -Descending | Select-Object -First 1
-    if ($jadxZip) {
-        if (Install-ZipDirectory -Name 'JADX' -ZipPath $jadxZip.FullName -TargetDir $jadxDir -MarkerRelativePath 'bin\jadx.bat') {
-            $extraMachinePaths.Add((Join-Path $jadxDir 'bin'))
-        }
-    } elseif (Test-Path (Join-Path $jadxDir 'bin\jadx.bat')) {
-        $extraMachinePaths.Add((Join-Path $jadxDir 'bin'))
-    } else {
-        Write-Skip "未发现 jadx-*.zip（如需 REA 分析 Android APK，放入同目录重跑即可）"
-    }
-
-    # 5.3 WABT（REA WebAssembly 静态检查：wasm-validate / wasm-objdump / wasm2wat）
-    $wabtZip = Get-ChildItem -Path $ScriptDir -Filter 'wabt-*.zip' -File -ErrorAction SilentlyContinue |
-               Sort-Object Name -Descending | Select-Object -First 1
-    if ($wabtZip) {
-        Install-ZipTool -Name 'WABT (WebAssembly)' -ZipPath $wabtZip.FullName -Binaries @('wasm-validate.exe', 'wasm-objdump.exe', 'wasm2wat.exe')
-    } else {
-        Write-Skip "未发现 wabt-*.zip（如需 REA 静态检查 WASM，放入同目录重跑即可）"
-    }
-
-    # 5.4 jq（REA 官方文档投影大型 JSON 证据视图用）
-    $jqExe = Get-ChildItem -Path $ScriptDir -Filter 'jq*.exe' -File -ErrorAction SilentlyContinue | Select-Object -First 1
-    $jqZip = Get-ChildItem -Path $ScriptDir -Filter 'jq*.zip' -File -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($jqExe) {
-        try {
-            Copy-Item -Path $jqExe.FullName -Destination (Join-Path $ToolsDir 'jq.exe') -Force
-            Write-Ok "jq 已部署到 $ToolsDir\jq.exe"
-        } catch {
-            Record-Failure 'jq' $_.Exception.Message
-        }
-    } elseif ($jqZip) {
-        Install-ZipTool -Name 'jq' -ZipPath $jqZip.FullName -Binaries @('jq.exe')
-    } else {
-        Write-Skip "未发现 jq*.exe / jq*.zip（建议放入，便于配合 rea inspect-analysis-view 裁剪大 JSON 证据）"
-    }
-}
 
 #endregion
 
@@ -513,7 +419,7 @@ if ($jdk) {
     if (Test-Path (Join-Path $jdk.FullName 'bin\javac.exe')) {
         Write-Ok "已设置完整 JDK 21: JAVA_HOME=$($jdk.FullName)"
     } else {
-        Write-Warn "JAVA_HOME=$($jdk.FullName) 未检测到 javac.exe，Ghidra/JADX 需要完整 64 位 JDK 21"
+        Write-Warn "JAVA_HOME=$($jdk.FullName) 未检测到 javac.exe，JDK 不完整"
     }
 } else {
     Write-Warn "未检测到 Eclipse Adoptium JDK 21 目录，跳过 JAVA_HOME 设置"
@@ -562,8 +468,8 @@ if (-not $SkipOnline) {
         Record-Failure 'git 配置' '未找到 git 命令'
     }
 
-    # 可选：为 REA 的 .NET 深度反编译补装 ilspycmd
-    if (-not $SkipRea -and (Get-Command dotnet -ErrorAction SilentlyContinue)) {
+    # ilspycmd（.NET 反编译）
+    if (Get-Command dotnet -ErrorAction SilentlyContinue) {
         if (-not (Get-Command ilspycmd -ErrorAction SilentlyContinue)) {
             Invoke-External '安装 ilspycmd (.NET 反编译)' { dotnet tool install -g ilspycmd }
             Sync-SessionPath
@@ -587,9 +493,9 @@ try {
 
 #endregion
 
-#region 9. 安装结果验证与 REA 体检
+#region 9. 安装结果验证
 
-Write-Host "`n=== 基础与 REA 环境验证 ===" -ForegroundColor Cyan
+Write-Host "`n=== 环境验证 ===" -ForegroundColor Cyan
 $checks = @(
     @{ Name = 'winget';       Cmd = 'winget';       Args = @('--version'); Required = $false }
     @{ Name = 'pwsh';         Cmd = 'pwsh';         Args = @('-v');        Required = $true  }
@@ -609,9 +515,6 @@ $checks = @(
     @{ Name = '7z';           Cmd = '7z';           Args = @('i');         Required = $true  }
     @{ Name = 'python';       Cmd = 'python';       Args = @('--version'); Required = $true  }
     @{ Name = 'pip';          Cmd = 'pip';          Args = @('--version'); Required = $true  }
-    @{ Name = 'jq';           Cmd = 'jq';           Args = @('--version'); Required = $false }
-    @{ Name = 'jadx';         Cmd = 'jadx';         Args = @('--version'); Required = $false }
-    @{ Name = 'wasm2wat';     Cmd = 'wasm2wat';     Args = @('--version'); Required = $false }
     @{ Name = 'ilspycmd';     Cmd = 'ilspycmd';     Args = @('--version'); Required = $false }
 )
 
@@ -640,28 +543,6 @@ foreach ($c in $checks) {
         Record-Failure "验证 $($c.Name)" '未在 PATH 中找到'
     } else {
         Write-Host ("  [OPT ] {0,-13} 未安装（按需可选）" -f $c.Name) -ForegroundColor DarkGray
-    }
-}
-
-# 检查 REA 关键环境变量与 CDP 浏览器
-if (-not $SkipRea) {
-    Write-Host "`n=== REA 专项检查 ===" -ForegroundColor Cyan
-    if ($env:GHIDRA_INSTALL_DIR -and (Test-Path (Join-Path $env:GHIDRA_INSTALL_DIR 'support\analyzeHeadless.bat'))) {
-        Write-Ok "GHIDRA_INSTALL_DIR = $env:GHIDRA_INSTALL_DIR"
-    } else {
-        Write-Skip "GHIDRA_INSTALL_DIR 未配置（仅分析 JS/Electron/.NET/网页时无需 Ghidra）"
-    }
-
-    $cdpBrowser = @(
-        'C:\Program Files\Google\Chrome\Application\chrome.exe'
-        'C:\Program Files (x86)\Google\Chrome\Application\chrome.exe'
-        'C:\Program Files\Microsoft\Edge\Application\msedge.exe'
-        'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe'
-    ) | Where-Object { Test-Path $_ } | Select-Object -First 1
-    if ($cdpBrowser) {
-        Write-Ok "CDP 浏览器可用: $cdpBrowser"
-    } else {
-        Write-Warn "未检测到 Chrome / Edge（REA 网页 CDP 观察需要 Chromium 系浏览器）"
     }
 }
 
