@@ -342,7 +342,7 @@ if (-not $NoProxy -and -not $SkipOnline -and $Proxy) {
 
 $wingetOk = $false
 if (Get-Command winget -ErrorAction SilentlyContinue) {
-    try { & winget --version | Out-Null; $wingetOk = ($LASTEXITCODE -eq 0) } catch { $wingetOk = $false }
+    try { $null = & winget --version; $wingetOk = ($LASTEXITCODE -eq 0) } catch { $wingetOk = $false }
 }
 if (-not $wingetOk) {
     $missingWinget = @($WingetPackages | Where-Object { -not (Test-Path (Join-Path $ScriptDir $_)) })
@@ -525,10 +525,13 @@ foreach ($c in $checks) {
         try {
             $ErrorActionPreference = 'Continue'
             $global:LASTEXITCODE = 0
-            $out = (& $c.Cmd @($c.Args) 2>&1 | Where-Object { "$_".Trim() } | Select-Object -First 1) -as [string]
-            if ($LASTEXITCODE -ne 0) {
-                Write-Host ("  [FAIL] {0,-13} 版本命令退出码 {1}: {2}" -f $c.Name, $LASTEXITCODE, $out) -ForegroundColor Red
-                if ($c.Required) { Record-Failure "验证 $($c.Name)" "版本命令退出码 $LASTEXITCODE" }
+            # PS 5.1 下管道后读 $LASTEXITCODE 不可靠：先直跑存退出码，再取首行
+            $rawOut = & $c.Cmd @($c.Args) 2>&1
+            $code = $LASTEXITCODE
+            $out = (@($rawOut) | Where-Object { "$_".Trim() } | Select-Object -First 1) -as [string]
+            if ($code -ne 0) {
+                Write-Host ("  [FAIL] {0,-13} 版本命令退出码 {1}: {2}" -f $c.Name, $code, $out) -ForegroundColor Red
+                if ($c.Required) { Record-Failure "验证 $($c.Name)" "版本命令退出码 $code" }
             } else {
                 Write-Host ("  [ OK ] {0,-13} {1}" -f $c.Name, $out) -ForegroundColor Green
             }
