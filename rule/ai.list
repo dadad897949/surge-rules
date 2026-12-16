@@ -146,6 +146,7 @@ DOMAIN, alkalicore-pa.clients.google.com
 DOMAIN, alkalimakersuite-pa.clients.google.com
 DOMAIN, antigravity.static.usercontent.goog
 DOMAIN, webchannel-alkalimakersuite-pa.clients.google.com
+DOMAIN-SUFFIX, g.ai
 # Anthropic Claude
 DOMAIN-SUFFIX, anthropic.com
 DOMAIN-SUFFIX, claude.ai
