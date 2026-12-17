@@ -35,6 +35,7 @@ DOMAIN-SUFFIX, openai.com.cdn.cloudflare.net
 DOMAIN-SUFFIX, openai.org
 DOMAIN-SUFFIX, openaimerge.com
 DOMAIN-SUFFIX, searchgpt.com
+DOMAIN-SUFFIX, openaifoundation.org
 # GitHub Copilot
 DOMAIN, api.githubcopilot.com
 DOMAIN, copilot-proxy.githubusercontent.com
